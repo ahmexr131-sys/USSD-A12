@@ -30,14 +30,32 @@ jobs:
           apktool --version
 
       - name: Find original APK
+        shell: bash
         run: |
-          APK=$(find . -type f -name "wasit-ussd-original.apk" | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "Original APK not found"
+          mapfile -t APK_FILES < <(
+            find . -type f -iname "*.apk" \
+              ! -path "./decoded/*" \
+              ! -name "unsigned.apk" \
+              ! -name "aligned.apk" \
+              ! -name "A12-signed.apk" | sort
+          )
+
+          echo "APK files found:"
+          printf '%s\n' "${APK_FILES[@]}"
+
+          if [ "${#APK_FILES[@]}" -eq 0 ]; then
+            echo "::error::No original APK file found in repository."
             exit 1
           fi
+
+          if [ "${#APK_FILES[@]}" -gt 1 ]; then
+            echo "::error::More than one APK found. Keep only the original APK."
+            exit 1
+          fi
+
+          APK="${APK_FILES[0]}"
           echo "APK_PATH=$APK" >> "$GITHUB_ENV"
-          echo "Found: $APK"
+          echo "Found original APK: $APK"
 
       - name: Decode APK
         run: |
@@ -48,12 +66,14 @@ jobs:
         run: |
           python3 - <<'PY'
           import os
+
           root = "decoded"
           count = 0
 
           for base, dirs, files in os.walk(root):
               for name in files:
                   path = os.path.join(base, name)
+
                   try:
                       with open(path, "rb") as f:
                           data = f.read()
@@ -62,6 +82,7 @@ jobs:
                       continue
 
                   new = text.replace("الوسيط", "A12")
+
                   if new != text:
                       with open(path, "w", encoding="utf-8") as f:
                           f.write(new)
@@ -80,6 +101,7 @@ jobs:
         run: |
           echo "Checking APK archive..."
           unzip -t unsigned.apk
+
           echo "Checking manifest..."
           unzip -l unsigned.apk | grep -E 'AndroidManifest.xml|resources.arsc'
           unzip -p unsigned.apk AndroidManifest.xml > /dev/null
