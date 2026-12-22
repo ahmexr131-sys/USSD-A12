@@ -14,7 +14,7 @@ jobs:
 
       - name: Extract ZIP
         run: |
-          unzip -o wasit-ussd-A12-github.zip -d .
+          unzip -o A12-clipboard-audit-workflow.zip -d .
           rm A12-clipboard-audit-workflow.zip
 
       - name: Commit extracted files
