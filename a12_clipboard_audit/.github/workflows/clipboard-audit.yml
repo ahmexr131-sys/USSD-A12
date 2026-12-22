@@ -1,0 +1,66 @@
+name: A12 Clipboard Audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download Apktool
+        run: |
+          curl -L --fail -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/latest/download/apktool_2.12.1.jar
+          printf '#!/usr/bin/env bash\njava -jar "$(dirname "$0")/apktool.jar" "$@"\n' > apktool
+          chmod +x apktool
+
+      - name: Decode APK and collect clipboard call sites
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="apk-original/wasit-ussd-original.apk"
+          if [[ ! -f "$APK" ]]; then
+            echo "Missing $APK" >&2
+            find . -maxdepth 4 -type f -iname '*.apk' -print
+            exit 1
+          fi
+          ./apktool d -f "$APK" -o decoded
+          mkdir -p audit
+          {
+            echo '# Clipboard API audit'
+            echo
+            echo 'Search results for setPrimaryClip, ClipboardManager, and ClipData.'
+            echo
+            grep -R -n -E 'setPrimaryClip|ClipboardManager|ClipData' decoded/smali* || true
+          } > audit/clipboard-index.txt
+          : > audit/clipboard-context.txt
+          while IFS=: read -r file line rest; do
+            [[ -f "$file" ]] || continue
+            {
+              echo "===== $file:$line ====="
+              start=$((line > 18 ? line - 18 : 1))
+              end=$((line + 18))
+              sed -n "${start},${end}p" "$file"
+              echo
+            } >> audit/clipboard-context.txt
+          done < <(grep -R -n 'setPrimaryClip' decoded/smali* || true)
+          cp -a decoded/smali* audit/ 2>/dev/null || true
+          echo "Audit complete. See audit/clipboard-index.txt and audit/clipboard-context.txt."
+
+      - name: Upload audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: A12-clipboard-audit
+          path: audit/
+          if-no-files-found: error
