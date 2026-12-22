@@ -1,0 +1,120 @@
+
+name: Build A12 APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Java and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-jdk apksigner zipalign unzip
+
+      - name: Install Apktool
+        run: |
+          wget -O apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar
+          echo '#!/bin/sh' > apktool
+          echo 'java -jar "$GITHUB_WORKSPACE/apktool.jar" "$@"' >> apktool
+          chmod +x apktool
+          sudo mv apktool /usr/local/bin/apktool
+          apktool --version
+
+      - name: Find original APK
+        run: |
+          APK=$(find . -type f -name "wasit-ussd-original.apk" | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "Original APK not found"
+            exit 1
+          fi
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "Found: $APK"
+
+      - name: Decode APK
+        run: |
+          apktool d -f "$APK_PATH" -o decoded
+          test -s decoded/AndroidManifest.xml
+
+      - name: Replace Arabic text
+        run: |
+          python3 - <<'PY'
+          import os
+          root = "decoded"
+          count = 0
+
+          for base, dirs, files in os.walk(root):
+              for name in files:
+                  path = os.path.join(base, name)
+                  try:
+                      with open(path, "rb") as f:
+                          data = f.read()
+                      text = data.decode("utf-8")
+                  except (UnicodeDecodeError, OSError):
+                      continue
+
+                  new = text.replace("الوسيط", "A12")
+                  if new != text:
+                      with open(path, "w", encoding="utf-8") as f:
+                          f.write(new)
+                      count += 1
+
+          print("Modified files:", count)
+          PY
+
+      - name: Build APK
+        run: |
+          apktool b decoded --use-aapt2 -o unsigned.apk
+          test -s unsigned.apk
+          file unsigned.apk
+
+      - name: Verify APK contents
+        run: |
+          echo "Checking APK archive..."
+          unzip -t unsigned.apk
+          echo "Checking manifest..."
+          unzip -l unsigned.apk | grep -E 'AndroidManifest.xml|resources.arsc'
+          unzip -p unsigned.apk AndroidManifest.xml > /dev/null
+
+      - name: Align APK
+        run: |
+          zipalign -f 4 unsigned.apk aligned.apk
+          zipalign -c 4 aligned.apk
+
+      - name: Sign APK
+        run: |
+          keytool -genkeypair \
+            -keystore a12.keystore \
+            -alias a12 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass android123 \
+            -keypass android123 \
+            -dname "CN=A12"
+
+          apksigner sign \
+            --ks a12.keystore \
+            --ks-key-alias a12 \
+            --ks-pass pass:android123 \
+            --key-pass pass:android123 \
+            --out A12-signed.apk \
+            aligned.apk
+
+          apksigner verify --verbose A12-signed.apk
+
+      - name: Upload A12 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: A12-APK
+          path: A12-signed.apk
+          if-no-files-found: error
+          
